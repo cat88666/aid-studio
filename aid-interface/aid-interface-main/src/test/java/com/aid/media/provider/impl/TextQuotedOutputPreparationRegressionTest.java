@@ -16,6 +16,7 @@ class TextQuotedOutputPreparationRegressionTest {
     private AiModelConfigVo model(String field, Object maximum) {
         AiModelConfigVo model = new AiModelConfigVo();
         model.setCapabilityCode("text");
+        model.setCapabilityJson(JSON.toJSONString(Map.of("contextWindowTokens", 131072)));
         model.setModelCode("deepseek-flash");
         model.setRealModelCode("deepseek-flash");
         model.setModelExtraBodyJson(JSON.toJSONString(Map.of(field, maximum)));
@@ -98,11 +99,12 @@ class TextQuotedOutputPreparationRegressionTest {
         assertFalse(JSON.parseObject(client.body).getBooleanValue("stream"));
     }
     @Test void preflightFindsFixedWireCollisionWithoutProviderOrCredentials() {
-        var model = model("stream", false);
+        var model = model("temperature", 0.3);
         var request = request("max_tokens", 8192);
-        request.setStream(true);
-        assertThrows(ServiceException.class, () -> new GenericOpenAiCompatibleTextProviderClient()
+        request.getOptions().put("temperature", 0.8);
+        var conflict = assertThrows(ServiceException.class, () -> new GenericOpenAiCompatibleTextProviderClient()
                 .validateRequest(model, request));
+        assertTrue(conflict.getMessage().contains("temperature"));
     }
     @Test void nullRequestCannotReachWirePreparation() {
         assertThrows(IllegalArgumentException.class, () -> new GenericOpenAiCompatibleTextProviderClient()
