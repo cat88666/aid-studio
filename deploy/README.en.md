@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-This directory holds the AID installer and related deployment files. You do not need to clone the repository first. Copy one official command: it saves `aid.sh` from Gitee (GitHub is the fallback), then Bash runs that file. The script reads a signed version manifest, prefers Gitee release tags, switches the whole tree to GitHub if Gitee is unreachable, and builds the backend, admin UI, web UI and updater in a temporary directory on the server. Install or upgrade starts only after the local package passes structure checks. Both Docker and systemd installs can use the script or the admin “one-click online upgrade”.
+This directory holds the AID installer and related deployment files. You do not need to clone the repository first. Copy one official command: it saves `aid.sh` from AtomGit (GitHub is the fallback), then Bash runs that file. The script reads a signed version manifest, prefers AtomGit release tags, switches the whole tree to GitHub if AtomGit is unreachable, and builds the backend, admin UI, web UI and updater in a temporary directory on the server. Install or upgrade starts only after the local package passes structure checks. Both Docker and systemd installs can use the script or the admin “one-click online upgrade”.
 
 | Mode | When to use | Notes |
 |------|-------------|-------|
@@ -10,6 +10,8 @@ This directory holds the AID installer and related deployment files. You do not 
 | Manual (systemd) | No containers, or you must use host services | systemd + Nginx; missing host dependencies are prepared by version when allowed |
 
 **AID's main data root defaults to `/data/aid`**: application files (`app/`), managed installer and Docker files (`installer/`), uploads (`uploadPath/` and private archive `uploadPath-private/`), logs (`logs/`), built-in MySQL/Redis/RocketMQ data, backups (`backups/`), local source-build packages (`packages/`), dependency cache (`build-cache/`) and the manual config file (`aid-deploy.conf`). For a complete host backup or migration, also account for the updater config and state in `/etc/aid-updater/` and `/var/lib/aid-updater/` (see below), plus any external middleware or object storage you configured. Copying `/data/aid` alone is not a complete backup in those cases.
+
+The installer reads the signed release manifest from AtomGit, then the official CDN and GitHub when needed. Source checkouts keep their AtomGit and GitHub order.
 
 ## Layout
 
@@ -33,18 +35,20 @@ deploy/
 
 ```bash
 # First Docker install; wget is used if curl is missing
-if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://gitee.com/gzxx-2025/aid-studio/raw/master/deploy/aid.sh; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://gitee.com/gzxx-2025/aid-studio/raw/master/deploy/aid.sh; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh install
+if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/raw/deploy%2Faid.sh?ref=master; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/raw/deploy%2Faid.sh?ref=master; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh install
 ```
 
-The network response is never piped into a shell. The script runs only after `curl`/`wget` writes `aid-install.sh`. `AID_REMOTE_BOOTSTRAP=1` forces that freshly downloaded control logic; an already-installed managed script will not take over. `install` is the automatic entry: first Docker install when nothing is deployed; if AID is already present it checks and upgrades, and does not re-initialize the database. On success it creates `sudo aid` when that name is free. Run `sudo aid default` any time to reprint user/admin URLs (public/private, HTTPS), the database init admin note, and MySQL connection details. Use `sudo aid mysql` for MySQL only.
+Download the installer with GET. AtomGit's raw endpoint can return 404 to a HEAD request. The script runs after `curl` or `wget` writes it to disk. `AID_REMOTE_BOOTSTRAP=1` uses the downloaded installer. The `install` entry chooses a first Docker installation or checks an existing install for upgrades. Use `sudo /usr/local/bin/aid status` where the sudo search path excludes `/usr/local/bin`.
 
-If Gitee raw files fail, use GitHub:
+For unattended installation, review the deployment configuration and set `AID_ASSUME_YES=1` and `AID_CONFIG_CONFIRMED=1`. Set `AID_AUTO_INSTALL_DOCKER=yes` to allow installation of a missing Docker runtime, and `AID_IMPORT_OFFICIAL_ASSETS=y` or `n` to choose whether to import the sample assets. Set `AID_LOCAL_RESOURCE_ORIGIN` to the site's HTTP(S) origin if known. It fills a blank resource address on new local-storage installations.
+
+If AtomGit raw files fail, use GitHub:
 
 ```bash
-if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://raw.githubusercontent.com/gzxx-2025/aid-studio/master/deploy/aid.sh; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://raw.githubusercontent.com/gzxx-2025/aid-studio/master/deploy/aid.sh; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh install
+if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://raw.githubusercontent.com/shijue-aid/aid-studio/master/deploy/aid.sh; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://raw.githubusercontent.com/shijue-aid/aid-studio/master/deploy/aid.sh; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh install
 ```
 
-First run does: signed manifest → stable/Beta channel → Gitee tags (whole-tree GitHub fallback) → isolated source build of the three apps plus updater → SHA256 and package-layout checks → managed installer under `/data/aid/installer` → generated config and strong random secrets → hardware check → services and middleware → empty-database init → updater → health checks. A failed fetch or build does not replace running services.
+First run does: signed manifest → stable/Beta channel → AtomGit tags (whole-tree GitHub fallback) → isolated source build of the three apps plus updater → SHA256 and package-layout checks → managed installer under `/data/aid/installer` → generated config and strong random secrets → hardware check → services and middleware → empty-database init → updater → health checks. A failed fetch or build does not replace running services.
 
 ### First confirmation
 
@@ -57,7 +61,7 @@ Writing the config file is not a completed install. If you answer `n` at the fin
 Manual systemd first install uses the same download, then `install-manual`:
 
 ```bash
-if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://gitee.com/gzxx-2025/aid-studio/raw/master/deploy/aid.sh; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://gitee.com/gzxx-2025/aid-studio/raw/master/deploy/aid.sh; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh install-manual
+if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/raw/deploy%2Faid.sh?ref=master; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/raw/deploy%2Faid.sh?ref=master; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh install-manual
 ```
 
 Config file locations (printed again at the end of install; `/data/aid/config/deployment.json` also records the absolute path):
@@ -69,12 +73,18 @@ Config file locations (printed again at the end of install; `/data/aid/config/de
 
 Empty built-in MySQL passwords and JWT secrets are filled with generated values. External database passwords are never invented.
 
+### Import official assets
+
+After the first Docker or systemd installation passes its health checks, users of local storage can answer **y** to import the official asset bundle. The interactive default is **n**. For unattended installs, set `AID_IMPORT_OFFICIAL_ASSETS=y` to import or `n` to skip. Upgrades, reinstalls, and object storage use the manual path.
+
+The installer makes one attempt and verifies the SHA-256 of the archive and each file. It accepts LF and CRLF line endings in the checksum list. If import fails, the application stays available and the installer points to the manual import instructions. For local storage, upload the archive under **Project Upgrade Settings → Official Assets**. [Download the official asset bundle](https://atomgit.com/shijue-aid/aid-studio/releases/download/v3.0.0/aid-official-assets_1.0.0-beta.2.tar.gz)
+
 ### Update with the latest remote script
 
 Docker and systemd share one update command. The script reads the current mode from the deployment descriptor:
 
 ```bash
-if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://gitee.com/gzxx-2025/aid-studio/raw/master/deploy/aid.sh; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://gitee.com/gzxx-2025/aid-studio/raw/master/deploy/aid.sh; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh update
+if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/raw/deploy%2Faid.sh?ref=master; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/raw/deploy%2Faid.sh?ref=master; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh update
 ```
 
 For the Beta channel:
@@ -95,9 +105,9 @@ Config merge is “local wins, official only fills missing keys”:
 
 ### Automation safety
 
-- Manifests are HTTPS only. Source comes from the official AID GitHub/Gitee trees. All three apps must share one `v<version>` tag. Local packages are still checked for layout, path traversal, special links and embedded script syntax.
+- Manifests are HTTPS only. Source comes from the official AID GitHub/AtomGit trees. All three apps must share one `v<version>` tag. Local packages are still checked for layout, path traversal, special links and embedded script syntax.
 - Ed25519 `pkeyutl -rawin` verifies the manifest when OpenSSL supports it; older OpenSSL prints a yellow warning. The online updater always verifies the full signature.
-- The script does not silently open firewalls, change DNS, install HTTPS certificates, drop existing databases or import the large official media bundle. Missing or old Docker is installed only after you accept the risk to existing containers.
+- The script does not silently open firewalls, change DNS, install HTTPS certificates, or drop existing databases. Importing the official asset bundle requires an explicit choice on a first installation with local storage. Missing or old Docker is installed only after you accept the risk to existing containers.
 - Non-install content already under `/data/aid`, version downgrades, database restore and below-recommended hardware default to refuse or extra confirm. Use `AID_ASSUME_YES=1` only in automation that already has an off-host backup.
 - Local backups do not replace off-host backups. Copy the database, `/data/aid/uploadPath` and the config files elsewhere before going live.
 
@@ -200,7 +210,7 @@ URLs after install (real values from `sudo aid default`; the script fills public
 
 - User HTTP: `http://<public-or-private-ipv4>:HTTP_PORT/`
 - Admin HTTP: `http://<public-or-private-ipv4>:ADMIN_PORT/<random-access-code>`
-- Init admin account from `sql/aid-init.sql` is `admin / admin123`. Change it after first login. `sudo aid default` never recovers a later password.
+- The installer generates a random password for the initial `admin` account. The root-only `config/initial-admin-password` file is under the deployed data root. Remove it after changing the password.
 
 No domain is required for HTTP. Keep `HTTP_PORT` and `ADMIN_PORT`. Docker: `COMPOSE_PROFILES=mysql,redis` (do not add `https`). Manual: `HTTPS_ENABLED=false`. Do not set `HTTP_PORT=443`; that is still plaintext HTTP.
 
@@ -291,7 +301,7 @@ One-click upgrade also takes its own backup (including the database) first.
 ## Manual systemd deploy
 
 ```bash
-if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://gitee.com/gzxx-2025/aid-studio/raw/master/deploy/aid.sh; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://gitee.com/gzxx-2025/aid-studio/raw/master/deploy/aid.sh; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh install-manual
+if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o aid-install.sh https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/raw/deploy%2Faid.sh?ref=master; elif command -v wget >/dev/null 2>&1; then wget -O aid-install.sh https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/raw/deploy%2Faid.sh?ref=master; else echo 'Install curl or wget first'; false; fi && sudo env AID_REMOTE_BOOTSTRAP=1 bash aid-install.sh install-manual
 ```
 
 The script writes `/data/aid/aid-deploy.conf`. New local MySQL gets generated root and app passwords. Existing or external MySQL asks for the real password (no echo) and checks it immediately. Empty `TOKEN_SECRET` is generated.
@@ -341,13 +351,21 @@ If both the updater and the app have new versions, the app upgrade is refused un
 
 ## Local development middleware
 
-Not for production:
+Run from the repository root with Bash, OpenSSL and Docker Compose available. First startup generates the MySQL root password and JWT secret and stores them in `deploy/docker/.middleware.env` (mode `600`).
 
 ```bash
-cd deploy/docker
-docker compose -f docker-compose.middleware.yml up -d
-docker compose -f docker-compose.middleware.yml --profile mq up -d
+bash deploy/docker/middleware.sh up -d
+# Add RocketMQ for integration testing:
+# COMPOSE_PROFILES=mq bash deploy/docker/middleware.sh up -d
+
+# For local backend startup, supply the saved credentials.
+source deploy/docker/.middleware.env
+export DB_NAME=aid_test DB_USERNAME=root DB_PASSWORD="$MYSQL_ROOT_PASSWORD"
 ```
+
+Later starts reuse the saved credentials. For a legacy development database, the launcher can recover the root password from the existing Compose container. If only the old volume remains, supply its current `MYSQL_ROOT_PASSWORD` before starting. Supply the existing `TOKEN_SECRET` before first run to preserve sessions and encrypted settings that depend on it.
+
+Direct backend startup requires `TOKEN_SECRET` and `DB_PASSWORD`. Managed Docker and systemd installs generate and store credentials in their deployment configuration and reuse them on upgrade.
 
 ## Must-do after install
 

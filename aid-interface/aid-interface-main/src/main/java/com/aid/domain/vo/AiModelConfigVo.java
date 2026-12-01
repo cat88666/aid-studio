@@ -51,6 +51,8 @@ public class AiModelConfigVo implements Serializable {
     /** 服务端凭证版本引用，不包含密钥。 */
     private Integer credentialVersion;
 
+    private Long dedicatedConnectionRevision;
+
     /** 模型展示/选择码 (如: gpt5.4_a, qwen-image-max)，全表唯一，前端按此选择 */
     private String modelCode;
 
@@ -91,15 +93,6 @@ public class AiModelConfigVo implements Serializable {
 
     /** 是否免费 */
     private Boolean isFree;
-
-    /** 模型上游图片输入是否使用代理 URL 模板；仅供服务端出站准备链路使用。 */
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    private Boolean imageUrlProxyEnabled;
-
-    /** 图片代理 URL 模板；仅供服务端出站准备链路使用。 */
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    @lombok.ToString.Exclude
-    private String imageUrlProxyTemplate;
 
     /** 特定路由后缀 (可选) */
     private String apiVersion;

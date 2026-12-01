@@ -1,6 +1,5 @@
 'use client'
 
-import { stripAppBasePath } from '~/utils/appBasePath'
 import { usePathname,useRouter,useSearchParams } from 'next/navigation'
 import { createContext, createElement, useContext, useLayoutEffect, useMemo, type ReactNode } from 'react'
 import type { RouteLikeLocation,RouteLikeNavigator } from '~/types/routeLike'
@@ -8,7 +7,7 @@ import type { RouteLikeLocation,RouteLikeNavigator } from '~/types/routeLike'
 const embeddedRoutePathContext = createContext<string | null>(null)
 let embeddedSnapshotPath: string | null = null
 
-/** 嵌入式创作流程页面使用；未提供时普通流程路由行为完全不变。 */
+/** Studio 内嵌七步薄页面使用；未提供时普通流程路由行为完全不变。 */
 export function EmbeddedRouteLikeProvider({ path, children }: { path: string; children: ReactNode }) {
   useLayoutEffect(() => {
     embeddedSnapshotPath = path
@@ -57,5 +56,5 @@ export function getRouteLikeSnapshot(): RouteLikeLocation {
     const all = params.getAll(key)
     query[key] = all.length > 1 ? all : all[0]
   }
-  return { path: embeddedSnapshotPath ?? stripAppBasePath(window.location.pathname), query }
+  return { path: embeddedSnapshotPath ?? window.location.pathname, query }
 }

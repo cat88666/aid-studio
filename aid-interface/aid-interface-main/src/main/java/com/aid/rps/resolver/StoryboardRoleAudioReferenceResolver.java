@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 import com.aid.aid.domain.AidRolePropScene;
 import com.aid.aid.domain.AidRoleVoiceBinding;
+import com.aid.asset.audio.service.impl.PersonalVoiceAssetService;
 import com.aid.aid.service.IAidRolePropSceneService;
 import com.aid.aid.service.IAidRoleVoiceBindingService;
 import com.aid.rps.resolver.StoryboardAudioReferenceResolver.DialogueSegment;
@@ -48,6 +49,10 @@ public class StoryboardRoleAudioReferenceResolver
     private static final Pattern AUDIO_ROLE_MAPPING_SECTION = Pattern.compile(
             "(?m)^[\\t ]*音频角色映射\\s*[:：][^\\r\\n]*(?:\\R|$)");
 
+    /** 仅括号舞台说明不构成角色发言；含实际引语时保守保留。 */
+    private static final Pattern STAGE_DIRECTION_ONLY = Pattern.compile(
+            "^(?:\\s*[（(][^（）()]*[）)]\\s*)+[。.!！?？…\\s]*$");
+
     @Autowired
     private IAidRolePropSceneService rolePropSceneService;
 
@@ -56,6 +61,9 @@ public class StoryboardRoleAudioReferenceResolver
 
     @Autowired
     private StoryboardAudioReferenceResolver dialogueResolver;
+
+    @Autowired
+    private PersonalVoiceAssetService personalVoiceAssets;
 
     /**
      * 加载项目内具有启用音色绑定的角色级参考音频名称。
@@ -108,6 +116,7 @@ public class StoryboardRoleAudioReferenceResolver
                         .select(AidRoleVoiceBinding::getId,
                                 AidRoleVoiceBinding::getAssetId,
                                 AidRoleVoiceBinding::getEpisodeId,
+                                AidRoleVoiceBinding::getPersonalAudioAssetId,
                                 AidRoleVoiceBinding::getSampleUrl,
                                 AidRoleVoiceBinding::getReferenceAudioUrl)
                         .in(AidRoleVoiceBinding::getAssetId, assetIds)
@@ -133,6 +142,9 @@ public class StoryboardRoleAudioReferenceResolver
             return Collections.emptyList();
         }
         Map<Long, AidRoleVoiceBinding> bindingByAssetId = chooseEffectiveBindings(bindings, episodeId);
+        List<Long> personalIds = bindingByAssetId.values().stream().map(AidRoleVoiceBinding::getPersonalAudioAssetId)
+                .filter(Objects::nonNull).distinct().toList();
+        Set<Long> usablePersonalIds = personalIds.isEmpty() ? Set.of() : personalVoiceAssets.findOwned(personalIds, userId).keySet();
         List<String> result = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         for (AidRolePropScene character : characters)
@@ -142,6 +154,8 @@ public class StoryboardRoleAudioReferenceResolver
             {
                 continue;
             }
+            Long personalId = bindingByAssetId.get(character.getId()).getPersonalAudioAssetId();
+            if (personalId != null && !usablePersonalIds.contains(personalId)) continue;
             String referenceName = AUDIO_NAME_PREFIX + character.getName().trim();
             if (seen.add(referenceName))
             {
@@ -212,7 +226,7 @@ public class StoryboardRoleAudioReferenceResolver
         for (DialogueSegment segment : segments)
         {
             String roleName = Objects.isNull(segment) ? null : segment.getRoleName();
-            if (StrUtil.isBlank(roleName))
+            if (StrUtil.isBlank(roleName) || !hasSpokenContent(segment))
             {
                 continue;
             }
@@ -223,6 +237,18 @@ public class StoryboardRoleAudioReferenceResolver
             }
         }
         return result;
+    }
+
+    private static boolean hasSpokenContent(DialogueSegment segment)
+    {
+        String text = StrUtil.trimToEmpty(segment.getText());
+        if (text.isEmpty()) return false;
+        String raw = StrUtil.nullToEmpty(segment.getRawSegment());
+        // 明确引语即使包含括号或单字“无”也仍是实际台词，不能误删其音色。
+        if (raw.indexOf('“') >= 0 || raw.indexOf('"') >= 0
+                || raw.indexOf('「') >= 0 || raw.indexOf('『') >= 0) return true;
+        return !Set.of("无", "无台词", "无对白").contains(text)
+                && !STAGE_DIRECTION_ONLY.matcher(text).matches();
     }
 
     /**
@@ -277,6 +303,10 @@ public class StoryboardRoleAudioReferenceResolver
         List<String> speakerReferences = resolveSpeakerReferenceNames(
                 dialogueText, resolvedRoleReferenceNames);
         return reconcilePromptAudioReferences(prompt, speakerReferences);
+    }
+
+    public String alignPromptToOrderedRoleReferences(String prompt, List<String> orderedReferenceNames) {
+        return StrUtil.isBlank(prompt) ? prompt : reconcilePromptAudioReferences(prompt, orderedReferenceNames);
     }
 
     /** 出片前校验并修复库存提示词音频占位。 */
@@ -410,7 +440,7 @@ public class StoryboardRoleAudioReferenceResolver
         for (AidRoleVoiceBinding candidate : bindings)
         {
             if (Objects.isNull(candidate) || Objects.isNull(candidate.getAssetId())
-                    || (StrUtil.isBlank(candidate.getReferenceAudioUrl())
+                    || (candidate.getPersonalAudioAssetId() == null && StrUtil.isBlank(candidate.getReferenceAudioUrl())
                             && StrUtil.isBlank(candidate.getSampleUrl())))
             {
                 continue;

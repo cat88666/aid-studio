@@ -207,8 +207,7 @@ export function useStoryboardPanelPromptSync(options: PromptSyncOptions) {
     syncStripImagesFromPromptRefDiff,
     syncStripAudiosFromPromptRefDiff,
     syncStripVideosFromPromptRefDiff,
-    storyboardVideoReferenceList,
-    syncStoryboardVideoPromptWithoutImageRefs
+    storyboardVideoReferenceList
   } = promptAssetSync
   function syncStoryboardPromptParamRefsInEditor() {
     if (!enablePromptParamRefsOf(propsRef.current!) || paramSettingsOpenRef.current) return
@@ -308,11 +307,8 @@ export function useStoryboardPanelPromptSync(options: PromptSyncOptions) {
   }
 
   /** 在当前文本域光标处插入 @ 资产引用（始终插在光标处，不挪到已有同资产标签） */
-  function insertPromptAssetRefsAtCaret(assets: PromptAssetItem[]): boolean {
-    const editor = getActivePromptEditor()
-    if (!editor || !assets.length) return false
-    editor.insertPromptAssetRefs(assets)
-    return true
+  function insertPromptAssetRefsAtCaret(assets: PromptAssetItem[], focus = true): boolean {
+    return getActivePromptEditor()?.insertPromptAssetRefs(assets, focus) ?? false
   }
 
   function onPromptParamChange(payload: {
@@ -324,11 +320,11 @@ export function useStoryboardPanelPromptSync(options: PromptSyncOptions) {
   }
 
   const multiParamAssetReferenceList = useMemo(() => {
-    if (props.mode !== 'imageToVideo') return []
+    if (props.mode !== 'imageToVideo' && !(props.mode === 'storyboard' && props.onImportReference)) return []
     return [...props.sceneImages, ...props.characterImages, ...props.propImages, ...props.otherImages].filter(
       (img) => img?.url || img?.thumbnail
     )
-  }, [props.mode, props.sceneImages, props.characterImages, props.propImages, props.otherImages])
+  }, [props.mode, props.onImportReference, props.sceneImages, props.characterImages, props.propImages, props.otherImages])
   const multiParamAssetReferenceListRef = useRef(multiParamAssetReferenceList)
   multiParamAssetReferenceListRef.current = multiParamAssetReferenceList
 
@@ -381,19 +377,15 @@ export function useStoryboardPanelPromptSync(options: PromptSyncOptions) {
     let cancelRetry: (() => void) | undefined
     const cancel = schedulePromptSync(() => {
       const p = propsRef.current!
-      if (p.mode === 'storyboardVideo') {
-        if (paramSettingsOpenRef.current || p.suppressPromptReactiveSync) return
-        syncStoryboardVideoPromptWithoutImageRefs()
-      } else {
-        // paramSettingsOpen / suppress 时函数内只推进快照，不写描述框
-        syncStoryboardPromptAssetRefsInEditor()
-        if (
-          !paramSettingsOpenRef.current &&
-          !p.suppressPromptReactiveSync &&
-          !getActivePromptEditor()
-        ) {
-          cancelRetry = schedulePromptSync(() => syncStoryboardPromptAssetRefsInEditor())
-        }
+      // 图生与宫格提示词保留资产引用；最终参考媒体由服务端按能力组装。
+      // paramSettingsOpen / suppress 时函数内只推进快照，不写描述框。
+      syncStoryboardPromptAssetRefsInEditor()
+      if (
+        !paramSettingsOpenRef.current &&
+        !p.suppressPromptReactiveSync &&
+        !getActivePromptEditor()
+      ) {
+        cancelRetry = schedulePromptSync(() => syncStoryboardPromptAssetRefsInEditor())
       }
       if (!paramSettingsOpenRef.current && !p.suppressPromptReactiveSync) {
         getActivePromptEditor()?.hydratePromptRefEmbeds()

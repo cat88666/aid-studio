@@ -19,7 +19,6 @@ import {
   blurVideoPromptEditorIfFocused,
   resolveVideoModalSelectPopupContainer
 } from '~/utils/videoModalSelectPopup'
-import starWhiteIconRaw from '~/assets/img/icon/star_white.svg'
 import type { ImageToVideoSettingKey, VideoModalCtx } from './types'
 import {
   buildStoryboardVideoReferenceOverrides,
@@ -27,11 +26,13 @@ import {
   mergePromptAssets,
   patchEmptyResolvedPromptAssets
 } from '~/utils/storyboardPromptAssetRef'
+import {
+  validateEdgeVideoPromptPlain,
+  validateImageToVideoPromptPlain
+} from '~/utils/storyboardVideoPromptSave'
 import { buildStoryboardVideoResolutionField } from '~/utils/storyboardVideoGenerateParams'
 import { buildGenerateReferenceAudioFields } from '~/utils/storyboardVideoReferenceAudioWire'
 import { buildGenerateReferenceVideoFields } from '~/utils/storyboardVideoReferenceVideoWire'
-
-const starWhiteIcon = assetUrl(starWhiteIconRaw)
 
 const PROMPT_PLACEHOLDER = '描述你想要生成的画面内容和动作,如:一个穿着红色裙子的小女孩在草地上奔跑'
 
@@ -253,8 +254,20 @@ export function VideoConfigPanel({ ctx }: { ctx: VideoModalCtx }) {
   const isPrimaryVideoTab = isImageToVideoTab || isGridVideoTab
 
   const suppressSync = ctx.videoPromptProgrammaticSyncDepth.value > 0
-  const quoteRequest = buildVideoQuoteRequest(ctx)
+  const videoPrompt = (
+    isPrimaryVideoTab ? ctx.imageToVideoPromptPlain()
+      : leftActiveTab === 'multiParam' ? ctx.multiParamPromptPlain()
+        : ctx.edgeVideoPromptPlain()
+  ).trim()
+  const validatePrompt = leftActiveTab === 'startEndFrame'
+    ? validateEdgeVideoPromptPlain : validateImageToVideoPromptPlain
+  const promptValidation = validatePrompt(videoPrompt, ctx.activeVideoPromptMaxLength(videoPrompt))
+  const quoteRequest = promptValidation.ok ? buildVideoQuoteRequest(ctx) : null
   const generationQuote = useBillingQuote(quoteRequest)
+  const generationError = promptValidation.ok
+    ? (quoteRequest ? generationQuote.error : '')
+    : promptValidation.message
+  const generationBlocked = !quoteRequest || !generationQuote.quote || generationQuote.loading || Boolean(generationError)
   const promptQuoteRequest = buildVideoPromptQuoteRequest(ctx)
 
   const primaryModelDropdown = isGridVideoTab ? (
@@ -576,17 +589,24 @@ export function VideoConfigPanel({ ctx }: { ctx: VideoModalCtx }) {
         </div>
         {isPrimaryVideoTab || leftActiveTab === 'multiParam' || leftActiveTab === 'startEndFrame' ? (
           <div className="video-config-footer">
+            {generationError ? (
+              <div className="workflow-quote-error" role="status">
+                {generationError}{' '}
+                {quoteRequest ? (
+                  <button type="button" onClick={generationQuote.refresh}>重新报价</button>
+                ) : null}
+              </div>
+            ) : null}
             <BillingQuoteHint
               quote={generationQuote.quote}
               loading={generationQuote.loading}
-              error={generationQuote.error}
-              active={Boolean(quoteRequest)}
+              active={!generationError}
+              idleText={quoteRequest ? '' : '请先选择生成模型并补齐分镜素材'}
               className="billing-quote-hint--submit"
             />
             {isPrimaryVideoTab ? (
               <Button
                 type="primary"
-                block
                 size="large"
                 className="generate-btn"
                 loading={
@@ -595,45 +615,41 @@ export function VideoConfigPanel({ ctx }: { ctx: VideoModalCtx }) {
                     : ctx.showImageToVideoGenerateLoadingGet()
                 }
                 disabled={
+                  generationBlocked ||
                   (isGridVideoTab
                     ? ctx.showGridVideoGenerateLoadingGet()
                     : ctx.showImageToVideoGenerateLoadingGet()) ||
                   ctx.showGeneratingVideoPromptForScene()
                 }
-                icon={<img src={starWhiteIcon} alt="" />}
                 onClick={() =>
                   isGridVideoTab
                     ? void ctx.handleGridVideoStartGenerate()
                     : void ctx.handleImageToVideoStartGenerate()
                 }
               >
-                开始生成视频
+                生成视频
               </Button>
             ) : leftActiveTab === 'multiParam' ? (
               <Button
                 type="primary"
-                block
                 size="large"
                 className="generate-btn"
                 loading={ctx.showMultiParamGenerateLoadingGet()}
-                disabled={ctx.showMultiParamGenerateLoadingGet()}
-                icon={<img src={starWhiteIcon} alt="" />}
+                disabled={generationBlocked || ctx.showMultiParamGenerateLoadingGet()}
                 onClick={() => void ctx.handleMultiParamStartGenerate()}
               >
-                开始生成视频
+                生成视频
               </Button>
             ) : (
               <Button
                 type="primary"
-                block
                 size="large"
                 className="generate-btn"
                 loading={ctx.showEdgeVideoGenerateLoadingGet()}
-                disabled={ctx.showEdgeVideoGenerateLoadingGet()}
-                icon={<img src={starWhiteIcon} alt="" />}
+                disabled={generationBlocked || ctx.showEdgeVideoGenerateLoadingGet()}
                 onClick={() => void ctx.handleEdgeVideoStartGenerate()}
               >
-                开始生成视频
+                生成视频
               </Button>
             )}
           </div>

@@ -4,6 +4,7 @@ import { confirmModelPoolRemoval } from '../funcconfig/confirmModelPoolRemoval';
 import {
   listProvider, getProvider, addProvider, updateProvider, updateProviderStatus, delProvider,
   listModel, getModel, addModel, updateModel, getModelPoolBindings, bindModelsToPools, unbindModelsFromPools,
+  listModelReferences,
   type ModelPoolBindingSnapshot, type ModelPoolCapabilitySelection
 } from '@/api/aid/aimanage';
 import {
@@ -11,7 +12,6 @@ import {
   retireModel,
   type OrchestrationImpact
 } from '@/api/aid/orchestration';
-import { cleanExpiredVoices } from '@/api/aid/voicelibrary';
 import ProviderPanel from './ProviderPanel';
 import ModelTable from './ModelTable';
 import { compareProviders } from './providerCategory';
@@ -20,22 +20,20 @@ import TokenDanceAccountModal from './TokenDanceAccountModal';
 import TokenDanceCatalogModal from './TokenDanceCatalogModal';
 import ProviderDialog from './ProviderDialog';
 import ModelDialog from './ModelDialog';
-import SyncVoiceModal from './SyncVoiceModal';
 import RealModelOverviewDrawer from './RealModelOverviewDrawer';
 import ModelPoolBindingModal, { type ModelPoolBindingMode } from './ModelPoolBindingModal';
 import RetirementModal from '@/views/aid/orchestration/RetirementModal';
+import { ReferenceDetailsModal, showReferenceConflict, type ApiErrorDetails } from '@/utils/apiErrorDetails';
 import type { Model, Provider } from './types';
 import './style.less';
 
 const EMPTY_POOL_SNAPSHOT: ModelPoolBindingSnapshot = { pools: [], models: [] };
 
 /**
- * AI 管理主页：服务商 + 模型列表 + MiniMax 音色同步入口
+ * AI 管理主页：服务商与模型列表
  *
  * v2.39.x 要点：
- * - SyncVoiceModal 作为独立模块级组件导入，父组件 re-render 不会把它重挂
  *   （旧版本把穿梭面板定义在函数体内，每次勾选音色都导致面板里搜索框/滚动位置被重置）
- * - 同步音色 / 清除过期 按钮只在 providerCode==='minimax' 时暴露，和后端 isMinimax 判定一致
  */
 export default function AimanagePage() {
   const [providerList, setProviderList] = useState<Provider[]>([]);
@@ -61,6 +59,10 @@ export default function AimanagePage() {
     row?: Model;
     impact?: OrchestrationImpact;
   }>({ open: false, loading: false, submitting: false });
+  const [referenceState, setReferenceState] = useState<{
+    open: boolean; modelId?: number; modelName?: string; page: number; pageSize: number;
+    loading: boolean; details?: ApiErrorDetails;
+  }>({ open: false, page: 1, pageSize: 20, loading: false });
 
   const modelCounts = useMemo(() => {
     const map: Record<number, number> = {};
@@ -198,32 +200,55 @@ export default function AimanagePage() {
   /** 行内开关直接启停模型：modelCode 用于通过后端更新校验 */
   const handleToggleModelStatus = async (row: Model, enabled: boolean) => {
     if (row.id == null) return;
-    const status = enabled ? '0' : '1';
-    let current = row;
-    if (current.configVersion == null) {
-      const currentResponse: any = await getModel(row.id);
-      current = currentResponse.data;
+    try {
+      const status = enabled ? '0' : '1';
+      let current = row;
+      if (current.configVersion == null) {
+        const currentResponse: any = await getModel(row.id);
+        current = currentResponse.data;
+      }
+      await updateModel({ id: row.id, modelCode: current.modelCode,
+        status, configVersion: current.configVersion }, true);
+      const refreshedResponse: any = await getModel(row.id);
+      const refreshed: Model = refreshedResponse.data;
+      message.success(enabled ? `已启用【${row.modelName}】` : `已停用【${row.modelName}】`);
+      // 权威回读包含服务端递增后的 configVersion，后续更新不得复用旧版本。
+      setAllModels((prev) => prev.map((item) => (item.id === row.id ? { ...item, ...refreshed } : item)));
+    } catch (cause: any) {
+      if (!showReferenceConflict(cause, '模型仍有有效引用')) message.error(cause?.message || '模型状态更新失败');
     }
-    await updateModel({
-      id: row.id,
-      modelCode: current.modelCode,
-      status,
-      configVersion: current.configVersion
-    });
-    const refreshedResponse: any = await getModel(row.id);
-    const refreshed: Model = refreshedResponse.data;
-    message.success(enabled ? `已启用【${row.modelName}】` : `已停用【${row.modelName}】`);
-    // 权威回读包含服务端递增后的 configVersion，后续更新不得复用旧版本。
-    setAllModels((prev) => prev.map((item) => (item.id === row.id ? { ...item, ...refreshed } : item)));
   };
   const handleDeleteModel = async (row: Model) => {
     if (row.id == null) return;
+    try {
+      const references = await listModelReferences({ modelIds: [row.id], page: 1, pageSize: 20 });
+      if ((references.data?.totalReferences || 0) > 0) {
+        setReferenceState({ open: true, modelId: row.id, modelName: row.modelName,
+          page: 1, pageSize: 20, loading: false, details: references.data });
+        return;
+      }
+    } catch (cause: any) {
+      message.error(cause?.message || '模型引用查询失败');
+      return;
+    }
     setRetireState({ open: true, loading: true, submitting: false, row });
     try {
       const res: any = await getModelRetirementImpact(row.id);
       setRetireState({ open: true, loading: false, submitting: false, row, impact: res.data });
     } catch {
       setRetireState({ open: false, loading: false, submitting: false });
+    }
+  };
+
+  const loadReferencePage = async (page: number, pageSize: number) => {
+    if (!referenceState.modelId) return;
+    setReferenceState((state) => ({ ...state, page, pageSize, loading: true }));
+    try {
+      const response = await listModelReferences({ modelIds: [referenceState.modelId], page, pageSize });
+      setReferenceState((state) => ({ ...state, details: response.data, loading: false }));
+    } catch (cause: any) {
+      message.error(cause?.message || '引用明细加载失败');
+      setReferenceState((state) => ({ ...state, loading: false }));
     }
   };
 
@@ -270,31 +295,16 @@ export default function AimanagePage() {
     return task;
   };
 
-  const replacementModelOptions = useMemo(() => {
-    const target = retireState.row;
-    if (!target) return [];
-    const enabledProviderIds = new Set(
-      providerList.filter((provider) => provider.status === '0').map((provider) => provider.id)
-    );
-    return allModels
-      .filter((model) => model.id !== target.id
-        && model.status === '0'
-        && model.modelType === target.modelType
-        && enabledProviderIds.has(model.providerId!))
-      .map((model) => ({
-        value: model.modelCode,
-        label: `${model.modelName}（${model.modelCode}）`
-      }));
-  }, [allModels, providerList, retireState.row]);
-
-  const confirmRetireModel = async (replacementCode?: string) => {
+  const confirmRetireModel = async () => {
     if (retireState.row?.id == null) return;
     setRetireState((state) => ({ ...state, submitting: true }));
     try {
-      await retireModel(retireState.row.id, replacementCode);
-      message.success(replacementCode ? '模型引用已替换并完成下线' : '模型引用已清理并完成下线');
+      await retireModel(retireState.row.id);
+      message.success('模型已下线');
       setRetireState({ open: false, loading: false, submitting: false });
       await refreshProviders();
+    } catch (cause: any) {
+      if (!showReferenceConflict(cause, '模型仍有有效引用')) message.error(cause?.message || '模型下线失败');
     } finally {
       setRetireState((state) => state.open ? { ...state, submitting: false } : state);
     }
@@ -302,37 +312,6 @@ export default function AimanagePage() {
 
   // ==================== 真实模型总览 ====================
   const [overviewOpen, setOverviewOpen] = useState(false);
-
-  // ==================== v2.39.x：MiniMax 音色同步 ====================
-  const [syncModalOpen, setSyncModalOpen] = useState(false);
-
-  // 给弹窗的 audio 模型列表（排除已停用）
-  const syncAudioModels = useMemo(
-    () => modelList.filter((m) => m.modelType === 'audio' && m.status !== '1'),
-    [modelList]
-  );
-
-  const handleOpenSync = () => {
-    if (syncAudioModels.length === 0) {
-      message.warning('请先在当前服务商下新增 audio 类型模型');
-      return;
-    }
-    setSyncModalOpen(true);
-  };
-
-  const handleCleanExpired = () => {
-    Modal.confirm({
-      title: '清除过期音色',
-      content: '将把所有下架时间已过期（offline_time ≤ 当前时间）的音色软删除。此操作不可撤销，确认继续？',
-      okType: 'danger',
-      okText: '确认清除',
-      onOk: async () => {
-        const res: any = await cleanExpiredVoices();
-        const count = res?.data || 0;
-        message.success(`已清除 ${count} 条过期音色`);
-      }
-    });
-  };
 
   return (
     <>
@@ -362,8 +341,6 @@ export default function AimanagePage() {
         onEdit={handleEditModel}
         onDelete={handleDeleteModel}
         onToggleStatus={handleToggleModelStatus}
-        onSyncVoice={handleOpenSync}
-        onCleanExpired={handleCleanExpired}
         onOpenOverview={() => setOverviewOpen(true)}
         poolSnapshot={poolSnapshot}
         poolSnapshotReady={poolSnapshotReady}
@@ -394,10 +371,15 @@ export default function AimanagePage() {
         data={modelDlg.data}
         onCancel={() => setModelDlg({ open: false, title: '' })}
         onOk={async (values) => {
-          if (values.id) { await updateModel(values); message.success('修改成功'); }
-          else { await addModel(values); message.success('新增成功'); }
-          setModelDlg({ open: false, title: '' });
-          await refreshProviders();
+          try {
+            if (values.id) { await updateModel(values, true); message.success('修改成功'); }
+            else { await addModel(values); message.success('新增成功'); }
+            setModelDlg({ open: false, title: '' });
+            await refreshProviders();
+          } catch (cause: any) {
+            if (!showReferenceConflict(cause, '模型能力仍有有效引用'))
+              message.error(cause?.message || '模型保存失败');
+          }
         }}
       />
       <RetirementModal
@@ -405,15 +387,15 @@ export default function AimanagePage() {
         loading={retireState.loading}
         submitting={retireState.submitting}
         impact={retireState.impact}
-        replacementOptions={replacementModelOptions}
         onCancel={() => setRetireState({ open: false, loading: false, submitting: false })}
         onConfirm={confirmRetireModel}
       />
-      <SyncVoiceModal
-        open={syncModalOpen}
-        audioModels={syncAudioModels}
-        onClose={() => setSyncModalOpen(false)}
-      />
+      <ReferenceDetailsModal open={referenceState.open}
+        title={`${referenceState.modelName || '模型'} · 有效引用`}
+        details={referenceState.details} loading={referenceState.loading}
+        page={referenceState.page} pageSize={referenceState.pageSize}
+        onPage={loadReferencePage}
+        onClose={() => setReferenceState({ open: false, page: 1, pageSize: 20, loading: false })} />
       <RealModelOverviewDrawer
         open={overviewOpen}
         onClose={() => setOverviewOpen(false)}

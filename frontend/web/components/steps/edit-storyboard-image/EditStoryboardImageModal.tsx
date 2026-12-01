@@ -1,5 +1,7 @@
 'use client'
 
+import { FlowActionIcon } from '~/components/common/FlowActionIcon'
+
 import { CreateEditorViewport } from '~/components/common/CreateEditorViewport'
 
 /**
@@ -47,6 +49,7 @@ import { MultiAngleCameraModal } from '~/components/steps/MultiAngleCameraModal'
 import { TouchEditModal } from '~/components/steps/TouchEditModal'
 import { assetUrl } from '~/utils/assetUrl'
 import { storyboardPromptHtmlToPlain } from '~/utils/storyboardPromptAssetRef'
+import { storyboardImageBindingsFromHtml } from '~/utils/storyboardImageBindings'
 import { EDIT_ASSET_PROMPT_MAX_CHARS } from '~/utils/htmlPlain'
 import { resolveModelPromptCharacterLimit } from '~/utils/modelCapability'
 import type { BillingQuoteRequest } from '~/types/business-api'
@@ -65,8 +68,8 @@ import cameraSelIconRaw from '~/assets/img/icon/camera-sel.svg'
 import addIconRaw from '~/assets/img/icon/add.svg'
 import addSelIconRaw from '~/assets/img/icon/add-sel.svg'
 import deleteIconRaw from '~/assets/img/icon/del-black.svg'
-import starWhiteIconRaw from '~/assets/img/icon/star_white.svg'
 import { useEditStoryboardImageModalController } from './useEditStoryboardImageModalController'
+import { useStoryboardReferenceImport } from './useStoryboardReferenceImport'
 import { StoryboardModalSkeleton } from './StoryboardModalSkeleton'
 import {
   buildStoryboardModalEditRequest,
@@ -87,8 +90,6 @@ const cameraSelIcon = assetUrl(cameraSelIconRaw)
 const addIcon = assetUrl(addIconRaw)
 const addSelIcon = assetUrl(addSelIconRaw)
 const deleteIcon = assetUrl(deleteIconRaw)
-const starWhiteIcon = assetUrl(starWhiteIconRaw)
-
 const canvasToolbarIconMap: Record<CanvasToolbarKey, { nor: string; sel: string }> = {
   drawing: { nor: drawingNorIcon, sel: drawingSelIcon },
   chat: { nor: chatNorIcon, sel: chatSelIcon },
@@ -101,6 +102,7 @@ export type { EditStoryboardImageModalProps }
 
 export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
   const { ctx, headerTabsForDisplay } = useEditStoryboardImageModalController(props)
+  const referenceImport = useStoryboardReferenceImport(ctx, props.open)
 
   const getCanvasToolbarIcon = (key: CanvasToolbarKey) =>
     ctx.canvasToolbarHoverKey.value === key
@@ -149,6 +151,7 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
           storyboardIds: [storyboardId],
           ...(imageAgentCode ? { agentCode: imageAgentCode } : {}),
           imagePrompt,
+          imageReferences: storyboardImageBindingsFromHtml(ctx.storyboardPrompt.value),
           modelName,
           aspectRatio,
           size,
@@ -428,7 +431,7 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                           onMouseLeave={() => ctx.canvasToolbarHoverKey.set(null)}
                           onClick={() => ctx.handleModifyImage(currentImageIndex)}
                           icon={
-                            <img className="toolbar-tab-icon" src={getCanvasToolbarIcon('drawing')} alt="" />
+                            <FlowActionIcon className="toolbar-tab-icon" src={getCanvasToolbarIcon('drawing')} />
                           }
                         >
                           点选改图
@@ -443,7 +446,7 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                         onMouseEnter={() => ctx.canvasToolbarHoverKey.set('chat')}
                         onMouseLeave={() => ctx.canvasToolbarHoverKey.set(null)}
                         onClick={() => ctx.handleDialogueImage(currentImageIndex)}
-                        icon={<img className="toolbar-tab-icon" src={getCanvasToolbarIcon('chat')} alt="" />}
+                        icon={<FlowActionIcon className="toolbar-tab-icon" src={getCanvasToolbarIcon('chat')} />}
                       >
                         对话作图
                       </Button>
@@ -467,7 +470,7 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                           className={ctx.canvasToolbarHoverKey.value === 'hd' ? 'toolbar-tab-hover' : ''}
                           onMouseEnter={() => ctx.canvasToolbarHoverKey.set('hd')}
                           onMouseLeave={() => ctx.canvasToolbarHoverKey.set(null)}
-                          icon={<img className="toolbar-tab-icon" src={getCanvasToolbarIcon('hd')} alt="" />}
+                          icon={<FlowActionIcon className="toolbar-tab-icon" src={getCanvasToolbarIcon('hd')} />}
                         >
                           变清晰
                         </Button>
@@ -481,7 +484,7 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                         onMouseEnter={() => ctx.canvasToolbarHoverKey.set('camera')}
                         onMouseLeave={() => ctx.canvasToolbarHoverKey.set(null)}
                         onClick={() => ctx.handleMultiAngle(currentImageIndex)}
-                        icon={<img className="toolbar-tab-icon" src={getCanvasToolbarIcon('camera')} alt="" />}
+                        icon={<FlowActionIcon className="toolbar-tab-icon" src={getCanvasToolbarIcon('camera')} />}
                       >
                         多机位
                       </Button>
@@ -495,7 +498,7 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                           onMouseEnter={() => ctx.canvasToolbarHoverKey.set('add')}
                           onMouseLeave={() => ctx.canvasToolbarHoverKey.set(null)}
                           onClick={() => void ctx.handleCancelAddImage(currentImageIndex)}
-                          icon={<img className="toolbar-tab-icon" src={getCanvasToolbarIcon('add')} alt="" />}
+                          icon={<FlowActionIcon className="toolbar-tab-icon" src={getCanvasToolbarIcon('add')} />}
                         >
                           取消添加
                         </Button>
@@ -507,7 +510,7 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                           onMouseEnter={() => ctx.canvasToolbarHoverKey.set('add')}
                           onMouseLeave={() => ctx.canvasToolbarHoverKey.set(null)}
                           onClick={() => void ctx.handleAddStoryboardImage()}
-                          icon={<img className="toolbar-tab-icon" src={getCanvasToolbarIcon('add')} alt="" />}
+                          icon={<FlowActionIcon className="toolbar-tab-icon" src={getCanvasToolbarIcon('add')} />}
                         >
                           添加分镜图
                         </Button>
@@ -627,6 +630,9 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                               ref={ctx.storyboardGeneratePanelRef}
                               mode="storyboard"
                               usePreciseLayout={false}
+                              useParamSettingsModal={referenceImport.enabled}
+                              referenceImportLabel={referenceImport.busy ? '正在导入…' : '导入图片'}
+                              onImportReference={referenceImport.enabled ? referenceImport.openPicker : undefined}
                               suppressPromptReactiveSync={
                                 ctx.storyboardPromptProgrammaticSyncDepth.value > 0
                               }
@@ -771,15 +777,14 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                         />
                         <Button
                           type="primary"
-                          block
                           size="large"
                           className="generate-btn"
                           loading={ctx.showStoryboardGenerateButtonLoading()}
                           disabled={
                             ctx.showStoryboardGenerateButtonLoading() ||
-                            ctx.showGeneratingPromptForScene()
+                            ctx.showGeneratingPromptForScene() ||
+                            referenceImport.busy
                           }
-                          icon={<img src={starWhiteIcon} alt="" />}
                           onClick={() => void ctx.handleStartGenerate()}
                         >
                           开始生图
@@ -798,12 +803,10 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
                         />
                         <Button
                           type="primary"
-                          block
                           size="large"
                           className="generate-btn"
                           loading={ctx.showGeneratingDialogueButton()}
                           disabled={ctx.showGeneratingDialogueButton()}
-                          icon={<img src={starWhiteIcon} alt="" />}
                           onClick={() => void ctx.handleStartDialogueDraw()}
                         >
                           开始作图
@@ -856,6 +859,14 @@ export function EditStoryboardImageModal(props: EditStoryboardImageModalProps) {
         stepPanelImages={currentSceneImages}
         onConfirm={ctx.onSelectAssetConfirm}
       />
+      {referenceImport.enabled ? <SelectAssetImageModal
+        open={referenceImport.pickerOpen}
+        onOpenChange={referenceImport.onOpenChange}
+        type="reference"
+        stepPanelImages={currentSceneImages}
+        stepTabName={currentScene.name?.trim() || `分镜${currentSceneIndex + 1}`}
+        onConfirm={items => void referenceImport.onConfirm(items)}
+      /> : null}
 
       <StoryboardScriptModal
         key={`sb-img-${currentSceneIndex}-${ctx.scriptEditorKey.value}`}

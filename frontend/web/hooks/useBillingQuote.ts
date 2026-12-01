@@ -1,16 +1,17 @@
 'use client'
 
-import axios from 'axios'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useUserStore } from '~/stores/user'
 import type { BillingQuoteRequest, BillingQuoteVO } from '~/types/business-api'
-import { userBillingQuote } from '~/utils/businessApi'
+import { canvasUserBillingQuote, userBillingQuote } from '~/utils/business/billing'
 
 const DEFAULT_DEBOUNCE_MS = 320
+const EMPTY_QUOTE = { quote: null, loading: false, error: '' }
 
 export interface UseBillingQuoteOptions {
   enabled?: boolean
   debounceMs?: number
+  canvas?: boolean
 }
 
 export interface UseBillingQuoteResult {
@@ -51,8 +52,8 @@ function extractErrorMessage(error: unknown): string {
 }
 
 /**
- * 对生成请求做防抖权威报价。参数变化时清除旧报价并取消当前订阅，网络请求按业务键合并。
- * 请求序号防止竞态回写；报价失败只返回提示状态，不改变调用方提交按钮状态。
+ * 对生成请求做防抖权威报价。参数变化时立即清除旧报价；取消请求和请求序号共同防止竞态回写。
+ * 报价失败只返回提示状态，不改变调用方提交按钮状态。请求和结果均不进入模块级缓存。
  */
 export function useBillingQuote(
   request: BillingQuoteRequest | null,
@@ -60,6 +61,7 @@ export function useBillingQuote(
 ): UseBillingQuoteResult {
   const enabled = options.enabled !== false
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS
+  const canvas = options.canvas === true
   const authToken = useUserStore((state) => state.token)
   const serializedRequest = useMemo(() => requestKey(request), [request])
   const stableRequest = useMemo<BillingQuoteRequest | null>(
@@ -68,82 +70,68 @@ export function useBillingQuote(
   )
   const sequenceRef = useRef(0)
   const forceNextRef = useRef(false)
-  const controllerRef = useRef<AbortController | null>(null)
   const timerRef = useRef<number | null>(null)
   const [refreshToken, setRefreshToken] = useState(0)
-  const [quote, setQuote] = useState<BillingQuoteVO | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const quoteKey = enabled && authToken && serializedRequest
+    ? JSON.stringify([authToken, canvas, serializedRequest]) : ''
+  const [result, setResult] = useState<{
+    key: string
+    quote: BillingQuoteVO | null
+    loading: boolean
+    error: string
+  }>({ key: '', ...EMPTY_QUOTE })
 
   const cancelPending = useCallback(() => {
     if (timerRef.current != null) {
       window.clearTimeout(timerRef.current)
       timerRef.current = null
     }
-    controllerRef.current?.abort()
-    controllerRef.current = null
   }, [])
 
   const clear = useCallback(() => {
     cancelPending()
     sequenceRef.current += 1
-    setQuote(null)
-    setLoading(false)
-    setError('')
-  }, [cancelPending])
+    setResult({ key: quoteKey, ...EMPTY_QUOTE })
+  }, [cancelPending, quoteKey])
 
   const refresh = useCallback(() => {
     forceNextRef.current = true
     cancelPending()
     sequenceRef.current += 1
-    setQuote(null)
-    setLoading(false)
-    setError('')
+    setResult({ key: quoteKey, ...EMPTY_QUOTE, loading: Boolean(quoteKey) })
     setRefreshToken((value) => value + 1)
-  }, [cancelPending])
+  }, [cancelPending, quoteKey])
 
   useEffect(() => {
     cancelPending()
     const current = stableRequest
     const sequence = ++sequenceRef.current
-    setQuote(null)
-    setError('')
+    if (!quoteKey || !current) return
 
-    if (!enabled || !authToken || !serializedRequest || !current) {
-      setLoading(false)
-      return
-    }
-
-    const controller = new AbortController()
-    controllerRef.current = controller
-    setLoading(true)
+    setResult({ key: quoteKey, ...EMPTY_QUOTE, loading: true })
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null
       const force = forceNextRef.current
       forceNextRef.current = false
-      void userBillingQuote(current, { signal: controller.signal, force })
+      void (canvas ? canvasUserBillingQuote(current) : userBillingQuote(current, { force }))
         .then((value) => {
-          if (sequence !== sequenceRef.current || controller.signal.aborted) return
-          setQuote(value)
-          setError('')
+          if (sequence !== sequenceRef.current) return
+          setResult({ key: quoteKey, ...EMPTY_QUOTE, quote: value })
         })
         .catch((reason: unknown) => {
-          if (sequence !== sequenceRef.current || controller.signal.aborted || axios.isCancel(reason)) return
-          setQuote(null)
-          setError(extractErrorMessage(reason))
-        })
-        .finally(() => {
-          if (controllerRef.current === controller) controllerRef.current = null
-          if (sequence === sequenceRef.current && !controller.signal.aborted) setLoading(false)
+          if (sequence !== sequenceRef.current) return
+          setResult({ key: quoteKey, ...EMPTY_QUOTE, error: extractErrorMessage(reason) })
         })
     }, Math.max(0, debounceMs))
 
     return () => {
       cancelPending()
+      sequenceRef.current += 1
     }
-  }, [authToken, cancelPending, debounceMs, enabled, refreshToken, serializedRequest, stableRequest])
+  }, [cancelPending, canvas, debounceMs, quoteKey, refreshToken, stableRequest])
 
-  return { quote, loading, error, refresh, clear }
+  const current = !quoteKey ? EMPTY_QUOTE : result.key === quoteKey ? result : { ...EMPTY_QUOTE, loading: true }
+  return { quote: current.quote, loading: current.loading, error: current.error, refresh, clear }
 }
 
 export default useBillingQuote

@@ -12,6 +12,35 @@ export AID_JAVA_PROFILE_FILE="${TMP_ROOT}/profile.d/aid-java.sh"
 source "${ROOT_DIR}/deploy/aid.sh"
 unset AID_JDK_DOWNLOAD_URL AID_MANUAL_JDK_DOWNLOAD_URL
 
+(
+  oracle_fingerprint=859BE8D7C586F538430B19C2467B942D3A79BD29
+  name=mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz
+  fixture_hash=798ff0a14cdc1ab259f8a3b6a7f683403e9bbaa85957d82e5370f82b27ba6805
+  fixture_revoked=no
+  sha256_file() { printf '%s\n' "$fixture_hash"; }
+  gpg() {
+    if [[ "$*" == *'--faked-system-time 1697201558'* ]]; then
+      printf '%s\n' "[GNUPG:] VALIDSIG $oracle_fingerprint 2023-10-12 1697115158 0 4 0 1 8 00 $oracle_fingerprint"
+      return
+    fi
+    printf '%s\n' '[GNUPG:] KEYEXPIRED 1702568375' "[GNUPG:] KEY_CONSIDERED $oracle_fingerprint 1" \
+      "[GNUPG:] ERRSIG 467B942D3A79BD29 1 8 00 1697115158 9 $oracle_fingerprint" \
+      '[GNUPG:] NO_PUBKEY 467B942D3A79BD29'
+    if [[ "$fixture_revoked" == yes ]]; then printf '%s\n' '[GNUPG:] REVKEYSIG 467B942D3A79BD29 MySQL'; fi
+    return 2
+  }
+  verify_mysql_signature_at_release "$TMP_ROOT" signature archive "$name" "$oracle_fingerprint"
+  fixture_revoked=yes
+  if verify_mysql_signature_at_release "$TMP_ROOT" signature archive "$name" "$oracle_fingerprint"; then
+    echo 'FAIL: historical validation accepted a revoked key' >&2; exit 1
+  fi
+  fixture_revoked=no
+  fixture_hash=wrong
+  if verify_mysql_signature_at_release "$TMP_ROOT" signature archive "$name" "$oracle_fingerprint"; then
+    echo 'FAIL: historical validation accepted an unpinned archive' >&2; exit 1
+  fi
+)
+
 [[ "${NGINX_VERSION}" == "1.30.4" ]] || { echo 'FAIL: manual Nginx version drifted' >&2; exit 1; }
 [[ "${MYSQL_VERSION}" == "5.7.44" ]] || { echo 'FAIL: manual MySQL version drifted' >&2; exit 1; }
 [[ "${REDIS_VERSION}" == "8.0.5" ]] || { echo 'FAIL: manual Redis version drifted' >&2; exit 1; }
@@ -24,17 +53,39 @@ unset AID_JDK_DOWNLOAD_URL AID_MANUAL_JDK_DOWNLOAD_URL
 [[ "${FFMPEG_RUNTIME_MIRROR_TAG}" == "v1.0.0-beta.6" ]] \
   || { echo 'FAIL: FFmpeg domestic mirror release drifted' >&2; exit 1; }
 unset AID_FFMPEG_PRIMARY_URL_AMD64 AID_FFMPEG_TENCENT_URL_AMD64 AID_FFMPEG_ALIYUN_URL_AMD64
-mapfile -t ffmpeg_amd64_urls < <(ffmpeg_runtime_download_urls amd64)
-[[ "${ffmpeg_amd64_urls[0]}" == 'https://gitee.com/gzxx-2025/aid-studio/releases/download/v1.0.0-beta.6/ffmpeg-8.1.2-amd64-static.tar.xz' \
-   && "${ffmpeg_amd64_urls[1]}" == 'https://github.com/gzxx-2025/aid-studio/releases/download/v1.0.0-beta.6/ffmpeg-8.1.2-amd64-static.tar.xz' ]] \
-  || { echo 'FAIL: FFmpeg download order must be Gitee then GitHub' >&2; exit 1; }
-AID_FFMPEG_PRIMARY_URL_AMD64="${ffmpeg_amd64_urls[0]}"
-mapfile -t ffmpeg_amd64_urls < <(ffmpeg_runtime_download_urls amd64)
-[[ "${#ffmpeg_amd64_urls[@]}" -eq 2 ]] \
+unset AID_FFMPEG_PRIMARY_URL_ARM64 AID_FFMPEG_TENCENT_URL_ARM64 AID_FFMPEG_ALIYUN_URL_ARM64
+for arch in amd64 arm64; do
+  archive_name="ffmpeg-8.1.2-${arch}-static.tar.xz"
+  mapfile -t ffmpeg_urls < <(ffmpeg_runtime_download_urls "${arch}")
+  [[ "${#ffmpeg_urls[@]}" -eq 3 \
+    && "${ffmpeg_urls[0]}" == "https://api.atomgit.com/api/v5/repos/shijue-aid/aid-studio/releases/v3.0.0/attach_files/${archive_name}/download" \
+    && "${ffmpeg_urls[1]}" == "https://cdn.aidstudio.com.cn/aid/release/ffmpeg/8.1.2/${archive_name}" \
+    && "${ffmpeg_urls[2]}" == "https://github.com/shijue-aid/aid-studio/releases/download/v1.0.0-beta.6/${archive_name}" ]] \
+    || { echo "FAIL: FFmpeg ${arch} default order must be AtomGit, AID CDN, GitHub" >&2; exit 1; }
+done
+AID_FFMPEG_PRIMARY_URL_AMD64="$(ffmpeg_runtime_atomgit_url amd64)"
+AID_FFMPEG_TENCENT_URL_AMD64='https://cdn.aidstudio.com.cn/aid/release/ffmpeg/8.1.2/ffmpeg-8.1.2-amd64-static.tar.xz'
+mapfile -t ffmpeg_urls < <(ffmpeg_runtime_download_urls amd64)
+[[ "${#ffmpeg_urls[@]}" -eq 3 ]] \
   || { echo 'FAIL: duplicate FFmpeg mirror URLs must be attempted only once' >&2; exit 1; }
-unset AID_FFMPEG_PRIMARY_URL_AMD64
+unset AID_FFMPEG_PRIMARY_URL_AMD64 AID_FFMPEG_TENCENT_URL_AMD64
+(
+  FFMPEG_RUNTIME_ROOT="${TMP_ROOT}/ffmpeg-fallback"
+  try_download() {
+    printf '%s\n' "$1" >> "${TMP_ROOT}/ffmpeg-download-order"
+    case "$1" in
+      https://cdn.aidstudio.com.cn/*) printf '%s\n' 'corrupted CDN payload' > "$2" ;;
+      *) return 1 ;;
+    esac
+  }
+  if install_ffmpeg_runtime_version amd64 "$(ffmpeg_runtime_checksum amd64)"; then
+    echo 'FAIL: FFmpeg accepted a corrupted fallback archive' >&2; exit 1
+  fi
+  diff -u <(ffmpeg_runtime_download_urls amd64) "${TMP_ROOT}/ffmpeg-download-order" \
+    || { echo 'FAIL: FFmpeg did not fall back after download or SHA256 failure' >&2; exit 1; }
+)
 ! sed -n '/install_ffmpeg_runtime_version()/,/^)/p' "${ROOT_DIR}/deploy/aid.sh" | grep -q 'rank_download_urls' \
-  || { echo 'FAIL: FFmpeg installer must preserve Gitee-first fallback order' >&2; exit 1; }
+  || { echo 'FAIL: FFmpeg installer must preserve configured mirror priority' >&2; exit 1; }
 configure_ffmpeg_runtime_paths
 [[ "${FFMPEG_RUNTIME_FFMPEG}" == '/opt/aid-ffmpeg/current/ffmpeg' \
    && "${FFMPEG_RUNTIME_FFPROBE}" == '/opt/aid-ffmpeg/current/ffprobe' ]] \

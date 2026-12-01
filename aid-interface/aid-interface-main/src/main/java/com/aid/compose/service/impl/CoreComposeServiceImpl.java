@@ -25,6 +25,7 @@ import com.aid.compose.domain.ComposeBillingSnapshot;
 import com.aid.compose.domain.ComposeCommand;
 import com.aid.compose.domain.ComposeFileInfo;
 import com.aid.compose.domain.ComposeGroup;
+import com.aid.compose.domain.ComposeFrameSize;
 import com.aid.compose.domain.ComposeJobPlan;
 import com.aid.compose.domain.ComposeStorageSnapshot;
 import com.aid.compose.domain.ComposeSubmitResult;
@@ -126,6 +127,35 @@ public class CoreComposeServiceImpl implements CoreComposeService {
     void initShortTxTemplate() {
         this.requiresNewTxTemplate = new TransactionTemplate(transactionTemplate.getTransactionManager());
         this.requiresNewTxTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    @Override
+    public AidMediaTask prepare(ComposeCommand source, Long taskId) {
+        if (source == null || source.getUserId() == null || source.getUserId() <= 0
+                || taskId == null || taskId <= 0) {
+            throw new com.aid.common.exception.ServiceException("合成准备身份不完整");
+        }
+        // Work on a private copy: a quote must not change the caller's original resource input.
+        ComposeCommand command = JSON.parseObject(JSON.toJSONString(source), ComposeCommand.class);
+        validate(command);
+        MpsProperties media = mpsConfigManager.getMpsProperties();
+        OssProperties storage = ossConfigManager == null ? null : ossConfigManager.getOssProperties();
+        validateRuntimeConfig(media, storage);
+        MediaTaskPayloadSanitizer.serializeRequest(command);
+        normalizeCommandUrls(command);
+        if (MpsConfigManager.MODE_ALIYUN_IMS.equals(media.getProcessMode())) {
+            validateAliyunInputOwnership(command, storage);
+        }
+        long seconds = estimateSeconds(command);
+        String resolution = resolveResolution(command.getResolution(), media.getOutputResolution());
+        ComposeBillingSnapshot pricing = composeBillingService.quote(seconds, resolution);
+        AidMediaTask task = buildTask(command, resolution, seconds, null, pricing, media.getProcessMode());
+        task.setId(taskId);
+        task.setBillingStatus(MediaBillingStatus.INIT.name());
+        task.setFrozenAmount(BigDecimal.ZERO);
+        task.setRequestJson(MediaTaskPayloadSanitizer.serializeRequest(assembleComposeRequest(
+                command, buildTracks(command), resolution, taskId, media, storage)));
+        return task;
     }
 
     @Override
@@ -303,6 +333,9 @@ public class CoreComposeServiceImpl implements CoreComposeService {
         } else if (!hasGroupBgm) {
             // 全无 BGM（global 空且无任一组 bgmUrl）：不建背景音轨
             tracks.getBgmItems().clear();
+        }
+        if (Boolean.FALSE.equals(command.getSourceAudioEnabled())) {
+            tracks.getVideoItems().forEach(item -> item.setVolume(0D));
         }
         return tracks;
     }
@@ -855,7 +888,8 @@ public class CoreComposeServiceImpl implements CoreComposeService {
      */
     private Map<String, Object> assembleEditMediaRequest(ComposeCommand command, ComposeTracks tracks,
                                                          String resolution, Long taskId,
-                                                         MpsProperties props, OssProperties storage) {
+                                                         MpsProperties props, OssProperties storage,
+                                                         ComposeFrameSize frame) {
         Map<String, Object> request = new LinkedHashMap<>();
 
         // 当前 COS 自有素材使用原生 Bucket/Region/Object，外部合法链接保留 URL 输入。
@@ -903,6 +937,9 @@ public class CoreComposeServiceImpl implements CoreComposeService {
         composeConfig.put("Tracks", mpsTracks);
         composeConfig.put("Styles", buildSubtitleStyles(tracks.getSubtitleItems(), props));
         composeConfig.put("TargetInfo", buildTargetInfo());
+        if (frame != null) {
+            composeConfig.put("Canvas", Map.of("Width", frame.width(), "Height", frame.height()));
+        }
         request.put("ComposeConfig", composeConfig);
 
         // OutputStorage（COS）
@@ -963,6 +1000,11 @@ public class CoreComposeServiceImpl implements CoreComposeService {
         ComposeJobPlan plan = new ComposeJobPlan();
         plan.setTaskId(taskId);
         plan.setResolution(resolution);
+        ComposeFrameSize frame = ComposeFrameSize.resolve(resolution, command.getAspectRatio());
+        if (frame != null) {
+            plan.setOutputWidth(frame.width());
+            plan.setOutputHeight(frame.height());
+        }
         plan.setCodec(media.getCodec());
         plan.setOutputObjectPath(dir + "compose_" + taskId + ".mp4");
         plan.setTracks(tracks);
@@ -977,7 +1019,7 @@ public class CoreComposeServiceImpl implements CoreComposeService {
         }
         if (MpsConfigManager.MODE_TENCENT_MPS.equals(media.getProcessMode())) {
             request.put("editMediaRequest", assembleEditMediaRequest(
-                    command, tracks, resolution, taskId, media, storage));
+                    command, tracks, resolution, taskId, media, storage, frame));
         }
         return request;
     }
@@ -1046,6 +1088,9 @@ public class CoreComposeServiceImpl implements CoreComposeService {
                 Map<String, Object> trackTime = new LinkedHashMap<>();
                 trackTime.put("Duration", secToStr(item.getTrackDurationSeconds()));
                 video.put("TrackTime", trackTime);
+            }
+            if (item.getVolume() != null) {
+                video.put("AudioOperations", List.of(Map.of("Type", "Volume", "Volume", item.getVolume())));
             }
             mpsItem.put("Video", video);
             result.add(mpsItem);

@@ -22,13 +22,13 @@ public final class BillingRouteDimensions {
             default -> "UNKNOWN";
         };
         if ("AUDIO".equals(type) && "tokendance".equalsIgnoreCase(model.getProviderCode())) {
-            if ("tokendance:minimax:voice_clone".equals(model.getProtocol())) operation = "REGISTER_CLONE";
-            else if ("tokendance:openai:chat-completions".equals(model.getProtocol())) {
+            if ("tokendance:openai:chat-completions".equals(model.getProtocol())) {
                 if ("mimo-v2.5-tts-voiceclone".equals(model.getRealModelCode())) operation = "REFERENCE_CLONE";
                 else if ("mimo-v2.5-tts-voicedesign".equals(model.getRealModelCode())) operation = "DESIGN";
             }
         }
         params.put("protocol", model.getProtocol());
+        if (model.getCapabilityCode() != null) params.put("capabilityCode", model.getCapabilityCode());
         params.put("operation", operation);
         params.put("scene", params.getOrDefault("generateMode", operation));
         input.setParams(params);

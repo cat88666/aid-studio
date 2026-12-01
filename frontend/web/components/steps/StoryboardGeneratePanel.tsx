@@ -9,7 +9,7 @@
 
 import { forwardRef, useImperativeHandle, useMemo, useRef, type CSSProperties } from 'react'
 import { Button, Input } from 'antd'
-import { CopyOutlined, DeleteOutlined } from '@ant-design/icons'
+import { BulbOutlined, CopyOutlined, DeleteOutlined } from '@ant-design/icons'
 import { RichTextEditor, type RichTextEditorHandle } from '~/components/common/RichTextEditor'
 import { BillingQuoteHint } from '~/components/common/BillingQuoteHint'
 import { useBillingQuote } from '~/hooks/useBillingQuote'
@@ -196,8 +196,8 @@ export const StoryboardGeneratePanel = forwardRef<
     ref,
     () => ({
       isParamSettingsOpen: () => paramSettingsOpenRef.current,
-      applyParamDraftAssets: (type: PanelSelectModalType, items: any[]) => {
-        paramSettingsModalRef.current?.appendDraftImages(type as any, items)
+      applyParamDraftAssets: (type: PanelSelectModalType, items: any[], syncPrompt?: boolean) => {
+        paramSettingsModalRef.current?.appendDraftImages(type as any, items, syncPrompt)
       },
       applyParamDraftReference: (item: any) => {
         paramSettingsModalRef.current?.appendDraftReferences([item])
@@ -448,16 +448,20 @@ export const StoryboardGeneratePanel = forwardRef<
             referenceDisplayMode={props.referenceDisplayMode}
             showGeneratePromptButton={props.showGeneratePromptButton}
             generatePromptLoading={props.generatePromptLoading}
+            generatePromptExtra={
+              props.showGeneratePromptButton ? (
+                <BillingQuoteHint
+                  quote={promptQuote.quote}
+                  loading={promptQuote.loading}
+                  error={promptQuote.error}
+                  active={Boolean(props.promptBillingRequest)}
+                />
+              ) : null
+            }
             sceneFileClickable={props.sceneFileClickable}
             onClickFile={onSceneFileClick}
             onImportReference={() => props.onImportReference?.()}
             onGeneratePrompt={() => props.onGeneratePrompt?.()}
-          />
-          <BillingQuoteHint
-            quote={promptQuote.quote}
-            loading={promptQuote.loading}
-            error={promptQuote.error}
-            active={props.showGeneratePromptButton && Boolean(props.promptBillingRequest)}
           />
         </div>
       ) : null}
@@ -539,10 +543,10 @@ export const StoryboardGeneratePanel = forwardRef<
               onPreview={onStoryboardVideoReferenceThumbClick}
               onOpenAdder={() => props.onImportReference?.()}
             />
-          ) : props.mode === 'imageToVideo' ? (
-            /* 多参生视频：场景/角色/道具参考图导入区 */
+          ) : props.mode === 'imageToVideo' || (props.mode === 'storyboard' && props.onImportReference) ? (
+            /* 分镜图和多参视频共用提示词素材条 */
             <GenerateSourceImagesStrip
-              key="i2v-multi-param"
+              key={props.mode}
               variant="i2v"
               useShimmer
               enablePreview
@@ -589,9 +593,8 @@ export const StoryboardGeneratePanel = forwardRef<
                   className="param-settings-btn"
                   onClick={() => setParamSettingsOpen(true)}
                 >
-                  <div className="text-gradient">
-                    <span>灵感空间</span>
-                  </div>
+                  <BulbOutlined aria-hidden />
+                  <span>灵感空间</span>
                 </button>
               </div>
             ) : null}
@@ -667,7 +670,7 @@ export const StoryboardGeneratePanel = forwardRef<
           extraPromptAssets={props.extraPromptAssets}
           onOpenSelectModal={(type) => props.onOpenSelectModal?.(type as PanelSelectModalType)}
           onPreviewAssetImage={(img) => props.onPreviewAssetImage?.(img)}
-          onImportReference={() => props.onImportReference?.()}
+          onImportReference={props.onImportReference}
           onPreviewReference={() => props.onPreviewReference?.()}
           onToggleAssetRef={onDraftToggleAssetRef}
           onSyncAssetRefs={onDraftSyncAssetRefs}

@@ -42,11 +42,6 @@ public final class LegacyModelDefinitionConverter {
             definition.setDefaultCapability(true);
             return new ArrayList<>(List.of(definition));
         }
-        if ("tokendance:minimax:voice_clone".equals(model.getProtocol())) {
-            var definition = build(model, "voice_clone", capability);
-            definition.setDefaultCapability(true);
-            return new ArrayList<>(List.of(definition));
-        }
         String selected = KLING.get(capability.getString("klingScenario") == null ? "" : capability.getString("klingScenario"));
         if (selected == null) selected = VIDEO_SCENARIOS.get(capability.getString("videoScenario") == null ? "" : capability.getString("videoScenario"));
         List<ModelCapabilityDefinition> result = new ArrayList<>();
@@ -92,7 +87,9 @@ public final class LegacyModelDefinitionConverter {
         List<ModelCapabilityDefinition> definitions = convert(model);
         String preferred = switch (functionCode) {
             case "main_storyboard_video_edge" -> "start_end_to_video";
-            case "main_storyboard_video_image", "main_storyboard_video_grid" -> "image_to_video";
+            case "main_storyboard_video_image" -> "image_to_video";
+            case "main_storyboard_video_grid" -> Set.of("agnes-video-2.5", "agnes-video-2.5-flash").contains(model.getModelCode())
+                    ? "reference_to_video" : "image_to_video";
             case "main_storyboard_video", "main_storyboard_video_multi_pro" -> "reference_to_video";
             default -> normalizeCode(functionGenerateMode);
         };
@@ -106,7 +103,6 @@ public final class LegacyModelDefinitionConverter {
     }
 
     public static String primaryCode(AidAiModel model) {
-        if ("tokendance:minimax:voice_clone".equals(model.getProtocol())) return "voice_clone";
         JSONObject capability = object(model.getCapabilityJson());
         if (capability.getBooleanValue("lipSync")) return "lip_sync";
         String scenario = capability.getString("klingScenario");
